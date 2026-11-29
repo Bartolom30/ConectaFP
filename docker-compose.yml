@@ -1,5 +1,9 @@
+# ConectaFP · Walking Skeleton (Sesión 8)
+# Arranque: docker compose up --build
+# Frontend (Nginx :3000) -> /api -> Backend (Spring Boot :8080) -> PostgreSQL (:5432)
+
 services:
-  # Servicio de Base de Datos
+  # Capa 3 · Persistencia
   database:
     image: postgres:15-alpine
     container_name: conectafp_postgres_db
@@ -12,6 +16,7 @@ services:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro   # esquema + datos semilla
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
       interval: 5s
@@ -20,7 +25,7 @@ services:
     networks:
       - conectafp_net
 
-  # Servicio Backend (Spring Boot)
+  # Capa 2 · Lógica de negocio (API REST)
   backend:
     build:
       context: ./backend
@@ -34,8 +39,30 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/${DB_NAME}
       SPRING_DATASOURCE_USERNAME: ${DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
     depends_on:
       database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 10
+    networks:
+      - conectafp_net
+
+  # Capa 1 · Presentación (SPA servida por Nginx, que también hace de proxy inverso)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: conectafp_frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
         condition: service_healthy
     networks:
       - conectafp_net
@@ -45,3 +72,4 @@ volumes:
 
 networks:
   conectafp_net:
+    driver: bridge
