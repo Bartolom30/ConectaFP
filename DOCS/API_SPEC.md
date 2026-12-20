@@ -1,4 +1,4 @@
-# T101: Diseño de API y Especificación OpenAPI
+# T101: Diseño de APIs y Contratos de Interfaz
 
 **Integrantes:** Leo Moreno, Antonio Brenes, Sergio Ropero
 **Proyecto:** ConectaFP
