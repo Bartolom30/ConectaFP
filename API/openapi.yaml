@@ -1,0 +1,2901 @@
+openapi: 3.0.3
+info:
+  title: ConectaFP API
+  version: 1.0.0
+  description: |
+    Contrato de interfaz (Design-First) entre el Frontend (SPA React) y el Backend
+    (Spring Boot 3) de **ConectaFP**, la plataforma que conecta a estudiantes de FP,
+    centros educativos y empresas para gestionar las prácticas (FCT).
+
+    * Estilo: REST, JSON en UTF-8, recursos en plural y versionado en la ruta (`/api/v1`).
+    * Autenticación: JWT en la cabecera `Authorization: Bearer <token>` (se obtiene en `POST /auth/login`).
+    * Roles (RBAC): `ESTUDIANTE`, `EMPRESA`, `TUTOR`, `ADMINISTRADOR`. Las rutas sin candado son públicas.
+    * Paginación: `?page=0&size=10&sort=campo,asc|desc` (página empieza en 0, `size` máximo 50).
+    * Errores: todos los 4xx y 5xx devuelven el esquema `ErrorResponse`.
+
+    Coherente con el modelo de datos de la Sesión 9 (`init.sql`). Los nombres de columna
+    `snake_case` de la BD se exponen en `camelCase` y nunca se devuelven campos internos
+    (`password_hash`, `token_hash`, `intentos_fallidos`, `bloqueado_hasta`, `cv_ruta`).
+  contact:
+    name: Equipo ConectaFP (Leo Moreno, Antonio Brenes, Sergio Ropero)
+    url: https://github.com/Bartolom30/ConectaFP
+  license:
+    name: Uso académico (Proyecto Intermodular 2º DAW)
+    url: https://github.com/Bartolom30/ConectaFP
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Desarrollo local a través de Nginx (Docker Compose)
+  - url: http://localhost:8080/api/v1
+    description: Backend Spring Boot directo (depuración)
+  - url: http://127.0.0.1:4010
+    description: Servidor mock Prism (npx @stoplight/prism-cli mock API/openapi.yaml)
+
+tags:
+  - name: Sistema
+    description: Estado del servicio
+  - name: Autenticación
+    description: Registro, inicio de sesión, verificación y recuperación de contraseña (RF-01, RF-02)
+  - name: Estudiantes
+    description: Perfil del estudiante, CV y favoritos (RF-03, RF-08)
+  - name: Empresas
+    description: Perfil de empresa y validación por el administrador (RF-04, RF-05)
+  - name: Ofertas
+    description: Publicación, gestión, búsqueda y filtrado de ofertas de prácticas (RF-06, RF-07)
+  - name: Candidaturas
+    description: Postulación y gestión del estado de las candidaturas (RF-09, RF-10)
+  - name: Tutores
+    description: Alta de tutores y seguimiento de los alumnos de su centro
+  - name: Catálogos
+    description: Centros, ciclos formativos, sectores y habilidades
+  - name: Administración
+    description: Gestión de usuarios por el administrador
+
+security:
+  - BearerAuth: []
+
+paths:
+  # =====================================================================
+  # SISTEMA
+  # =====================================================================
+  /health:
+    get:
+      tags: [Sistema]
+      summary: Estado de la API y de la base de datos
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Servicio operativo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponseDTO'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  # =====================================================================
+  # AUTENTICACIÓN (RF-01, RF-02)
+  # =====================================================================
+  /auth/registro/estudiantes:
+    post:
+      tags: [Autenticación]
+      summary: Registrar una cuenta de estudiante
+      description: |
+        Crea el usuario con rol `ESTUDIANTE` y su perfil vacío. La cuenta queda con
+        `emailVerificado=false` y se envía un correo con un token de verificación válido 24 h.
+        Es obligatorio aceptar el consentimiento RGPD (RNF-06).
+      operationId: registrarEstudiante
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEstudianteDTO'
+      responses:
+        '201':
+          description: Cuenta creada
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /auth/registro/empresas:
+    post:
+      tags: [Autenticación]
+      summary: Registrar una cuenta de empresa
+      description: |
+        Crea el usuario con rol `EMPRESA` y su perfil con `estadoValidacion=PENDIENTE`.
+        La empresa no puede publicar ofertas hasta que un administrador la apruebe (RF-05).
+      operationId: registrarEmpresa
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEmpresaDTO'
+      responses:
+        '201':
+          description: Cuenta creada (pendiente de validación)
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /auth/login:
+    post:
+      tags: [Autenticación]
+      summary: Iniciar sesión y obtener el token JWT
+      description: |
+        Valida las credenciales y devuelve un JWT firmado (HS256) con caducidad de 60 minutos.
+        Tras 5 intentos fallidos la cuenta se bloquea 15 minutos (`423 Locked`).
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequestDTO'
+      responses:
+        '200':
+          description: Credenciales válidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '423':
+          $ref: '#/components/responses/Locked'
+
+  /auth/me:
+    get:
+      tags: [Autenticación]
+      summary: Datos del usuario autenticado
+      description: 'Roles: cualquier usuario autenticado.'
+      operationId: getUsuarioActual
+      responses:
+        '200':
+          description: Usuario autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/verificaciones-email:
+    post:
+      tags: [Autenticación]
+      summary: Verificar el correo con el token recibido
+      description: Consume el token de un solo uso (tipo `VERIFICACION`, 24 h) y marca `emailVerificado=true`.
+      operationId: verificarEmail
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequestDTO'
+      responses:
+        '204':
+          description: Correo verificado
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/recuperaciones-password:
+    post:
+      tags: [Autenticación]
+      summary: Solicitar la recuperación de contraseña
+      description: |
+        Envía un correo con un token de recuperación (60 min). Responde siempre `202`,
+        exista o no el correo, para no revelar qué cuentas están registradas.
+      operationId: solicitarRecuperacionPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecuperacionPasswordRequestDTO'
+      responses:
+        '202':
+          description: Solicitud aceptada
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/restablecimientos-password:
+    post:
+      tags: [Autenticación]
+      summary: Establecer una nueva contraseña con el token de recuperación
+      operationId: restablecerPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestablecerPasswordRequestDTO'
+      responses:
+        '204':
+          description: Contraseña actualizada
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  # =====================================================================
+  # ESTUDIANTES (RF-03, RF-08)
+  # =====================================================================
+  /estudiantes/me:
+    get:
+      tags: [Estudiantes]
+      summary: Consultar mi perfil de estudiante
+      description: 'Rol: ESTUDIANTE.'
+      operationId: getMiPerfilEstudiante
+      responses:
+        '200':
+          description: Perfil del estudiante
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstudianteResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [Estudiantes]
+      summary: Actualizar mi perfil de estudiante
+      description: |
+        Rol: ESTUDIANTE. Sustituye el perfil completo (habilidades e idiomas incluidos).
+        Centro y ciclo son necesarios para poder postularse (RF-03, RF-09).
+      operationId: updateMiPerfilEstudiante
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEstudianteDTO'
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstudianteResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /estudiantes/me/cv:
+    get:
+      tags: [Estudiantes]
+      summary: Descargar mi CV
+      description: 'Rol: ESTUDIANTE.'
+      operationId: getMiCv
+      responses:
+        '200':
+          $ref: '#/components/responses/PdfFile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Estudiantes]
+      summary: Subir o reemplazar mi CV (PDF, máximo 5 MB)
+      description: 'Rol: ESTUDIANTE. Se guarda la ruta interna y el tamaño; la ruta nunca se expone.'
+      operationId: subirMiCv
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CvUploadDTO'
+      responses:
+        '200':
+          description: CV almacenado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CvResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+    delete:
+      tags: [Estudiantes]
+      summary: Eliminar mi CV
+      description: 'Rol: ESTUDIANTE.'
+      operationId: deleteMiCv
+      responses:
+        '204':
+          description: CV eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /estudiantes/me/favoritos:
+    get:
+      tags: [Estudiantes]
+      summary: Listar mis ofertas favoritas
+      description: 'Rol: ESTUDIANTE (RF-08). Ordenadas por fecha de guardado descendente.'
+      operationId: listarMisFavoritos
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de favoritos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoritoPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /estudiantes/me/favoritos/{ofertaId}:
+    parameters:
+      - $ref: '#/components/parameters/OfertaIdPath'
+    put:
+      tags: [Estudiantes]
+      summary: Guardar una oferta en favoritos
+      description: 'Rol: ESTUDIANTE. Idempotente: guardar dos veces la misma oferta no la duplica.'
+      operationId: addFavorito
+      responses:
+        '204':
+          description: Oferta guardada en favoritos
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Estudiantes]
+      summary: Quitar una oferta de favoritos
+      description: 'Rol: ESTUDIANTE.'
+      operationId: deleteFavorito
+      responses:
+        '204':
+          description: Oferta quitada de favoritos
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /estudiantes/me/candidaturas:
+    get:
+      tags: [Estudiantes, Candidaturas]
+      summary: Listar mis candidaturas
+      description: 'Rol: ESTUDIANTE (RF-10). Permite seguir el estado de cada postulación.'
+      operationId: listarMisCandidaturas
+      parameters:
+        - $ref: '#/components/parameters/EstadoCandidaturaQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/SortCandidaturas'
+      responses:
+        '200':
+          description: Página de candidaturas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidaturaPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /estudiantes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Estudiantes]
+      summary: Consultar el perfil de un estudiante
+      description: |
+        Roles: EMPRESA (solo si el estudiante se ha postulado a una de sus ofertas),
+        TUTOR (solo alumnos de su centro) y ADMINISTRADOR.
+      operationId: getEstudiante
+      responses:
+        '200':
+          description: Perfil del estudiante
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstudianteResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /estudiantes/{id}/cv:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Estudiantes]
+      summary: Descargar el CV de un estudiante
+      description: Roles y restricciones iguales a `GET /estudiantes/{id}`.
+      operationId: getCvEstudiante
+      responses:
+        '200':
+          $ref: '#/components/responses/PdfFile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # =====================================================================
+  # EMPRESAS (RF-04, RF-05)
+  # =====================================================================
+  /empresas:
+    get:
+      tags: [Empresas]
+      summary: Listar empresas
+      description: |
+        Público: solo empresas `APROBADA`. El ADMINISTRADOR puede filtrar por
+        `estadoValidacion` (por ejemplo, la cola de empresas `PENDIENTE`).
+      operationId: listarEmpresas
+      security:
+        - {}
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Texto libre sobre la razón social
+          schema:
+            type: string
+            maxLength: 100
+            example: Soluciones
+        - $ref: '#/components/parameters/LocalidadQuery'
+        - name: sectorId
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+        - name: estadoValidacion
+          in: query
+          description: Solo ADMINISTRADOR. Para el resto de usuarios se fuerza `APROBADA`.
+          schema:
+            $ref: '#/components/schemas/EstadoValidacionEmpresa'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: ['razonSocial,asc', 'razonSocial,desc', 'createdAt,asc', 'createdAt,desc']
+            default: 'razonSocial,asc'
+      responses:
+        '200':
+          description: Página de empresas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /empresas/me:
+    get:
+      tags: [Empresas]
+      summary: Consultar mi perfil de empresa
+      description: 'Rol: EMPRESA.'
+      operationId: getMiPerfilEmpresa
+      responses:
+        '200':
+          description: Perfil de la empresa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [Empresas]
+      summary: Actualizar mi perfil de empresa
+      description: 'Rol: EMPRESA. El CIF no se puede modificar.'
+      operationId: updateMiPerfilEmpresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEmpresaDTO'
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /empresas/me/ofertas:
+    get:
+      tags: [Empresas, Ofertas]
+      summary: Listar las ofertas de mi empresa (en cualquier estado)
+      description: 'Rol: EMPRESA.'
+      operationId: listarMisOfertas
+      parameters:
+        - $ref: '#/components/parameters/EstadoOfertaQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/SortOfertas'
+      responses:
+        '200':
+          description: Página de ofertas de la empresa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /empresas/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Empresas]
+      summary: Consultar el perfil público de una empresa
+      description: Público si la empresa está `APROBADA`; si no, solo ADMINISTRADOR (en otro caso `404`).
+      operationId: getEmpresa
+      security:
+        - {}
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Perfil de la empresa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /empresas/{id}/validacion:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Empresas, Administración]
+      summary: Aprobar o rechazar una empresa
+      description: |
+        Rol: ADMINISTRADOR (RF-05). Si se rechaza, `motivoRechazo` es obligatorio.
+        Se notifica la decisión a la empresa por correo (`DECISION_VALIDACION_EMPRESA`).
+        Devuelve `409` si la empresa ya no está `PENDIENTE`.
+      operationId: validarEmpresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidacionEmpresaDTO'
+      responses:
+        '200':
+          description: Decisión registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # =====================================================================
+  # OFERTAS (RF-06, RF-07)
+  # =====================================================================
+  /ofertas:
+    get:
+      tags: [Ofertas]
+      summary: Buscar y filtrar ofertas activas
+      description: |
+        Público (RF-07). Solo devuelve ofertas `ACTIVA` con `fechaLimite` no vencida.
+        Todos los filtros son opcionales y se combinan con AND.
+      operationId: buscarOfertas
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Texto libre sobre título y descripción (índice full-text en español)
+          schema:
+            type: string
+            maxLength: 100
+            example: desarrollador web
+        - $ref: '#/components/parameters/LocalidadQuery'
+        - name: modalidad
+          in: query
+          schema:
+            $ref: '#/components/schemas/ModalidadOferta'
+        - name: cicloId
+          in: query
+          description: Solo ofertas que admiten este ciclo formativo
+          schema:
+            type: integer
+            minimum: 1
+            example: 3
+        - name: empresaId
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            example: 12
+        - name: remunerada
+          in: query
+          schema:
+            type: boolean
+            example: true
+        - name: fechaInicioDesde
+          in: query
+          description: Ofertas que empiezan en esta fecha o después (YYYY-MM-DD)
+          schema:
+            type: string
+            format: date
+            example: '2027-03-01'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/SortOfertas'
+      responses:
+        '200':
+          description: Página de ofertas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Ofertas]
+      summary: Publicar una oferta de prácticas
+      description: |
+        Rol: EMPRESA con `estadoValidacion=APROBADA` (si no, `403 EMPRESA_NO_VALIDADA`).
+        `plazasDisponibles` se inicializa con `numeroPlazas` y el estado con `ACTIVA`.
+      operationId: crearOferta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOfertaDTO'
+      responses:
+        '201':
+          description: Oferta publicada
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /ofertas/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Ofertas]
+      summary: Consultar el detalle de una oferta
+      description: Público si está `ACTIVA`. La empresa propietaria y el ADMINISTRADOR la ven en cualquier estado.
+      operationId: getOferta
+      security:
+        - {}
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Detalle de la oferta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaResponseDTO'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Ofertas]
+      summary: Modificar una oferta
+      description: |
+        Rol: EMPRESA propietaria. Sustituye todos los campos editables.
+        `409` si `numeroPlazas` queda por debajo de las candidaturas ya aceptadas.
+      operationId: updateOferta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOfertaDTO'
+      responses:
+        '200':
+          description: Oferta modificada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    patch:
+      tags: [Ofertas]
+      summary: Cambiar el estado de una oferta (pausar, reactivar o cerrar)
+      description: |
+        Rol: EMPRESA propietaria o ADMINISTRADOR. Una oferta `CERRADA` no se puede reabrir (`409`).
+      operationId: cambiarEstadoOferta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEstadoOfertaDTO'
+      responses:
+        '200':
+          description: Estado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfertaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Ofertas]
+      summary: Eliminar una oferta
+      description: |
+        Rol: EMPRESA propietaria o ADMINISTRADOR. Solo si no tiene candidaturas;
+        en caso contrario `409` y debe cerrarse con `PATCH` para conservar el historial.
+      operationId: deleteOferta
+      responses:
+        '204':
+          description: Oferta eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /ofertas/{id}/candidaturas:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Ofertas, Candidaturas]
+      summary: Listar las candidaturas recibidas en una oferta
+      description: 'Rol: EMPRESA propietaria o ADMINISTRADOR (RF-10).'
+      operationId: listarCandidaturasDeOferta
+      parameters:
+        - $ref: '#/components/parameters/EstadoCandidaturaQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/SortCandidaturas'
+      responses:
+        '200':
+          description: Página de candidaturas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidaturaPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Ofertas, Candidaturas]
+      summary: Postularse a una oferta
+      description: |
+        Rol: ESTUDIANTE (RF-09). Reglas: oferta `ACTIVA` y en plazo, perfil completo
+        (centro y ciclo) y ciclo admitido por la oferta. Una sola candidatura por oferta.
+        Se notifica a la empresa (`NUEVA_CANDIDATURA`).
+      operationId: crearCandidatura
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCandidaturaDTO'
+      responses:
+        '201':
+          description: Candidatura enviada
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidaturaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # =====================================================================
+  # CANDIDATURAS (RF-10)
+  # =====================================================================
+  /candidaturas/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Candidaturas]
+      summary: Consultar una candidatura
+      description: |
+        Roles: ESTUDIANTE autor, EMPRESA propietaria de la oferta, TUTOR del centro
+        del estudiante y ADMINISTRADOR.
+      operationId: getCandidatura
+      responses:
+        '200':
+          description: Detalle de la candidatura
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidaturaResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Candidaturas]
+      summary: Cambiar el estado de una candidatura
+      description: |
+        Rol: EMPRESA propietaria de la oferta (RF-10). Transiciones permitidas:
+        `ENVIADA → EN_REVISION → ENTREVISTA → ACEPTADA | RECHAZADA`. Cualquier otra
+        devuelve `409 TRANSICION_NO_PERMITIDA`. Al aceptar se descuenta una plaza y, si
+        no quedan, la oferta pasa a `CERRADA`. Se notifica al estudiante.
+      operationId: cambiarEstadoCandidatura
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEstadoCandidaturaDTO'
+      responses:
+        '200':
+          description: Estado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidaturaResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Candidaturas]
+      summary: Retirar mi candidatura
+      description: 'Rol: ESTUDIANTE autor. Solo mientras está `ENVIADA`; en otro estado `409`.'
+      operationId: retirarCandidatura
+      responses:
+        '204':
+          description: Candidatura retirada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /candidaturas/{id}/historial:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Candidaturas]
+      summary: Consultar el historial de estados de una candidatura
+      description: Mismos roles que `GET /candidaturas/{id}`. Orden cronológico ascendente.
+      operationId: getHistorialCandidatura
+      responses:
+        '200':
+          description: Cambios de estado registrados
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistorialCandidaturaResponseDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # =====================================================================
+  # TUTORES
+  # =====================================================================
+  /tutores:
+    get:
+      tags: [Tutores, Administración]
+      summary: Listar tutores
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: listarTutores
+      parameters:
+        - name: centroId
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de tutores
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TutorPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Tutores, Administración]
+      summary: Dar de alta un tutor de centro
+      description: 'Rol: ADMINISTRADOR. El tutor recibe un correo para establecer su contraseña.'
+      operationId: crearTutor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTutorDTO'
+      responses:
+        '201':
+          description: Tutor creado
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TutorResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /tutores/me/estudiantes:
+    get:
+      tags: [Tutores]
+      summary: Listar los alumnos de mi centro y el resumen de sus candidaturas
+      description: 'Rol: TUTOR. Solo estudiantes del mismo centro que el tutor.'
+      operationId: listarEstudiantesDeMiCentro
+      parameters:
+        - name: cicloId
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            example: 3
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de alumnos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstudianteSeguimientoPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # =====================================================================
+  # CATÁLOGOS (lectura pública, escritura ADMINISTRADOR)
+  # =====================================================================
+  /centros:
+    get:
+      tags: [Catálogos]
+      summary: Listar centros educativos
+      operationId: listarCentros
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/LocalidadQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de centros
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Catálogos]
+      summary: Crear un centro educativo
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: crearCentro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CentroInputDTO'
+      responses:
+        '201':
+          description: Centro creado
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /centros/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Catálogos]
+      summary: Consultar un centro educativo
+      operationId: getCentro
+      security: []
+      responses:
+        '200':
+          description: Centro
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroResponseDTO'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Catálogos]
+      summary: Modificar un centro educativo
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: updateCentro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CentroInputDTO'
+      responses:
+        '200':
+          description: Centro modificado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentroResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Catálogos]
+      summary: Eliminar un centro educativo
+      description: 'Rol: ADMINISTRADOR. `409` si tiene estudiantes o tutores asociados (FK RESTRICT).'
+      operationId: deleteCentro
+      responses:
+        '204':
+          description: Centro eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /ciclos-formativos:
+    get:
+      tags: [Catálogos]
+      summary: Listar ciclos formativos
+      operationId: listarCiclos
+      security: []
+      parameters:
+        - name: grado
+          in: query
+          schema:
+            $ref: '#/components/schemas/GradoFormativo'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de ciclos formativos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CicloPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Catálogos]
+      summary: Crear un ciclo formativo
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: crearCiclo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CicloInputDTO'
+      responses:
+        '201':
+          description: Ciclo creado
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CicloResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /ciclos-formativos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Catálogos]
+      summary: Consultar un ciclo formativo
+      operationId: getCiclo
+      security: []
+      responses:
+        '200':
+          description: Ciclo formativo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CicloResponseDTO'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Catálogos]
+      summary: Modificar un ciclo formativo
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: updateCiclo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CicloInputDTO'
+      responses:
+        '200':
+          description: Ciclo modificado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CicloResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Catálogos]
+      summary: Eliminar un ciclo formativo
+      description: 'Rol: ADMINISTRADOR. `409` si lo usan estudiantes u ofertas (FK RESTRICT).'
+      operationId: deleteCiclo
+      responses:
+        '204':
+          description: Ciclo eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sectores:
+    get:
+      tags: [Catálogos]
+      summary: Listar sectores de actividad
+      operationId: listarSectores
+      security: []
+      responses:
+        '200':
+          description: Lista completa de sectores (catálogo pequeño, sin paginar)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SectorResponseDTO'
+    post:
+      tags: [Catálogos]
+      summary: Crear un sector
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: crearSector
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NombreCatalogoInputDTO'
+      responses:
+        '201':
+          description: Sector creado
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SectorResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sectores/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Catálogos]
+      summary: Renombrar un sector
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: updateSector
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NombreCatalogoInputDTO'
+      responses:
+        '200':
+          description: Sector modificado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SectorResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Catálogos]
+      summary: Eliminar un sector
+      description: 'Rol: ADMINISTRADOR. `409` si hay empresas en ese sector.'
+      operationId: deleteSector
+      responses:
+        '204':
+          description: Sector eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /habilidades:
+    get:
+      tags: [Catálogos]
+      summary: Listar habilidades
+      operationId: listarHabilidades
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Autocompletado por nombre
+          schema:
+            type: string
+            maxLength: 100
+            example: Rea
+      responses:
+        '200':
+          description: Lista de habilidades (máximo 100 resultados)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HabilidadResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Catálogos]
+      summary: Crear una habilidad
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: crearHabilidad
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NombreCatalogoInputDTO'
+      responses:
+        '201':
+          description: Habilidad creada
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HabilidadResponseDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /habilidades/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    delete:
+      tags: [Catálogos]
+      summary: Eliminar una habilidad
+      description: 'Rol: ADMINISTRADOR. `409` si algún estudiante la tiene en su perfil.'
+      operationId: deleteHabilidad
+      responses:
+        '204':
+          description: Habilidad eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # =====================================================================
+  # ADMINISTRACIÓN DE USUARIOS
+  # =====================================================================
+  /usuarios:
+    get:
+      tags: [Administración]
+      summary: Listar usuarios
+      description: 'Rol: ADMINISTRADOR.'
+      operationId: listarUsuarios
+      parameters:
+        - name: rol
+          in: query
+          schema:
+            $ref: '#/components/schemas/RolUsuario'
+        - name: email
+          in: query
+          description: Búsqueda parcial por correo
+          schema:
+            type: string
+            maxLength: 255
+            example: '@iesmartinez.es'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: ['createdAt,desc', 'createdAt,asc', 'nombre,asc', 'nombre,desc']
+            default: 'createdAt,desc'
+      responses:
+        '200':
+          description: Página de usuarios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioPageDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /usuarios/me:
+    delete:
+      tags: [Administración]
+      summary: Eliminar mi cuenta (derecho de supresión RGPD)
+      description: 'Roles: ESTUDIANTE, EMPRESA o TUTOR. Borra en cascada perfil, CV, favoritos y candidaturas.'
+      operationId: deleteMiCuenta
+      responses:
+        '204':
+          description: Cuenta eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /usuarios/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    delete:
+      tags: [Administración]
+      summary: Eliminar un usuario
+      description: 'Rol: ADMINISTRADOR. `409` si se intenta borrar al último administrador.'
+      operationId: deleteUsuario
+      responses:
+        '204':
+          description: Usuario eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+# =======================================================================
+# COMPONENTES REUTILIZABLES
+# =======================================================================
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token obtenido en `POST /auth/login`. Se envía en cada petición protegida:
+        `Authorization: Bearer <token>`. Claims: `sub` (id de usuario), `email`, `rol`, `iat`, `exp` (60 min).
+
+  headers:
+    Location:
+      description: URL del recurso creado
+      schema:
+        type: string
+        format: uri-reference
+        example: /api/v1/ofertas/42
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      description: Identificador del recurso
+      schema:
+        type: integer
+        minimum: 1
+        example: 1
+    OfertaIdPath:
+      name: ofertaId
+      in: path
+      required: true
+      description: Identificador de la oferta
+      schema:
+        type: integer
+        minimum: 1
+        example: 42
+    Page:
+      name: page
+      in: query
+      description: Número de página, empezando en 0
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+        example: 0
+    Size:
+      name: size
+      in: query
+      description: Elementos por página (máximo 50; un valor mayor devuelve 400)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+        example: 10
+    LocalidadQuery:
+      name: localidad
+      in: query
+      description: Localidad exacta, sin distinguir mayúsculas
+      schema:
+        type: string
+        maxLength: 100
+        example: Sevilla
+    EstadoOfertaQuery:
+      name: estado
+      in: query
+      schema:
+        $ref: '#/components/schemas/EstadoOferta'
+    EstadoCandidaturaQuery:
+      name: estado
+      in: query
+      schema:
+        $ref: '#/components/schemas/EstadoCandidatura'
+    SortOfertas:
+      name: sort
+      in: query
+      description: Campo y sentido de ordenación
+      schema:
+        type: string
+        enum: ['createdAt,desc', 'createdAt,asc', 'fechaInicio,asc', 'fechaInicio,desc', 'fechaLimite,asc', 'titulo,asc']
+        default: 'createdAt,desc'
+    SortCandidaturas:
+      name: sort
+      in: query
+      schema:
+        type: string
+        enum: ['fechaEnvio,desc', 'fechaEnvio,asc', 'updatedAt,desc']
+        default: 'fechaEnvio,desc'
+
+  responses:
+    BadRequest:
+      description: Datos de entrada no válidos (VALIDATION_ERROR, TOKEN_INVALIDO...)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 400
+            error: Bad Request
+            code: VALIDATION_ERROR
+            message: La petición contiene campos no válidos
+            path: /api/v1/ofertas
+            details:
+              - field: duracionHoras
+                issue: debe ser mayor que 0
+              - field: fechaLimite
+                issue: no puede ser posterior a fechaInicio
+    Unauthorized:
+      description: Token ausente, inválido o caducado, o credenciales incorrectas
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 401
+            error: Unauthorized
+            code: AUTH_TOKEN_INVALID
+            message: El token JWT ha caducado o no es válido
+            path: /api/v1/estudiantes/me
+    Forbidden:
+      description: El rol del usuario no permite la operación o el recurso no es suyo
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 403
+            error: Forbidden
+            code: EMPRESA_NO_VALIDADA
+            message: La empresa debe estar aprobada por un administrador para publicar ofertas
+            path: /api/v1/ofertas
+    NotFound:
+      description: El recurso no existe
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 404
+            error: Not Found
+            code: RESOURCE_NOT_FOUND
+            message: No existe la oferta con id 999
+            path: /api/v1/ofertas/999
+    Conflict:
+      description: Conflicto con el estado actual o con una restricción de unicidad
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 409
+            error: Conflict
+            code: CANDIDATURA_DUPLICADA
+            message: Ya existe una candidatura de este estudiante para la oferta 42
+            path: /api/v1/ofertas/42/candidaturas
+    UnprocessableEntity:
+      description: La petición es válida pero incumple una regla de negocio
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 422
+            error: Unprocessable Entity
+            code: CICLO_NO_ADMITIDO
+            message: Tu ciclo formativo no está admitido en esta oferta
+            path: /api/v1/ofertas/42/candidaturas
+    Locked:
+      description: Cuenta bloqueada temporalmente por intentos fallidos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 423
+            error: Locked
+            code: AUTH_ACCOUNT_LOCKED
+            message: Cuenta bloqueada hasta las 10:30 por 5 intentos fallidos
+            path: /api/v1/auth/login
+    PayloadTooLarge:
+      description: El fichero supera 5 MB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 413
+            error: Payload Too Large
+            code: CV_DEMASIADO_GRANDE
+            message: El CV no puede superar 5 MB
+            path: /api/v1/estudiantes/me/cv
+    UnsupportedMediaType:
+      description: El fichero no es un PDF
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 415
+            error: Unsupported Media Type
+            code: CV_FORMATO_NO_VALIDO
+            message: El CV debe ser un fichero PDF
+            path: /api/v1/estudiantes/me/cv
+    ServiceUnavailable:
+      description: La base de datos no responde
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-20T10:15:30Z'
+            status: 503
+            error: Service Unavailable
+            code: DATABASE_UNAVAILABLE
+            message: No se puede conectar con la base de datos
+            path: /api/v1/health
+    PdfFile:
+      description: Fichero PDF del CV
+      content:
+        application/pdf:
+          schema:
+            type: string
+            format: binary
+
+  schemas:
+    # ---------------------------------------------------------------
+    # ENUMERADOS (mismos valores que los tipos ENUM de init.sql)
+    # ---------------------------------------------------------------
+    RolUsuario:
+      type: string
+      enum: [ESTUDIANTE, EMPRESA, TUTOR, ADMINISTRADOR]
+      example: ESTUDIANTE
+    GradoFormativo:
+      type: string
+      enum: [BASICO, MEDIO, SUPERIOR]
+      example: SUPERIOR
+    NivelIdioma:
+      type: string
+      enum: [A1, A2, B1, B2, C1, C2]
+      example: B2
+    EstadoValidacionEmpresa:
+      type: string
+      enum: [PENDIENTE, APROBADA, RECHAZADA]
+      example: APROBADA
+    ModalidadOferta:
+      type: string
+      enum: [PRESENCIAL, HIBRIDA, REMOTA]
+      example: HIBRIDA
+    EstadoOferta:
+      type: string
+      enum: [ACTIVA, PAUSADA, CERRADA]
+      example: ACTIVA
+    EstadoCandidatura:
+      type: string
+      enum: [ENVIADA, EN_REVISION, ENTREVISTA, ACEPTADA, RECHAZADA]
+      example: EN_REVISION
+
+    # ---------------------------------------------------------------
+    # SISTEMA
+    # ---------------------------------------------------------------
+    HealthResponseDTO:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+          example: UP
+        database:
+          type: string
+          enum: [UP, DOWN]
+          example: UP
+        version:
+          type: string
+          example: 1.0.0
+        timestamp:
+          type: string
+          format: date-time
+          example: '2026-12-20T10:15:30Z'
+
+    # ---------------------------------------------------------------
+    # AUTENTICACIÓN
+    # ---------------------------------------------------------------
+    Password:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 72
+      pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,72}$'
+      description: Mínimo 8 caracteres con al menos una letra y un número. Se guarda solo su hash bcrypt.
+      example: Practicas2027
+    LoginRequestDTO:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: lucia.garcia@alumnos.iesmartinez.es
+        password:
+          type: string
+          format: password
+          example: Practicas2027
+    LoginResponseDTO:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3Iiwicm9sIjoiRVNUVURJQU5URSJ9.s1gn4tur4
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          description: Segundos de validez del token
+          example: 3600
+        usuario:
+          $ref: '#/components/schemas/UsuarioResponseDTO'
+    TokenRequestDTO:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 128
+          description: Token recibido por correo (en BD solo se guarda su SHA-256)
+          example: 7f3c9a1e5b2d4f8a9c0e1b3d5f7a9c1e
+    RecuperacionPasswordRequestDTO:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: lucia.garcia@alumnos.iesmartinez.es
+    RestablecerPasswordRequestDTO:
+      type: object
+      required: [token, nuevaPassword]
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 128
+          example: 7f3c9a1e5b2d4f8a9c0e1b3d5f7a9c1e
+        nuevaPassword:
+          $ref: '#/components/schemas/Password'
+
+    # ---------------------------------------------------------------
+    # USUARIOS (tabla usuarios). Nunca expone password_hash,
+    # intentos_fallidos ni bloqueado_hasta.
+    # ---------------------------------------------------------------
+    UsuarioResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 7
+        email:
+          type: string
+          format: email
+          example: lucia.garcia@alumnos.iesmartinez.es
+        nombre:
+          type: string
+          example: Lucía García Pérez
+        rol:
+          $ref: '#/components/schemas/RolUsuario'
+        emailVerificado:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-01T09:30:00Z'
+    CreateUsuarioBaseDTO:
+      type: object
+      required: [email, password, nombre, consentimientoRgpd]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: lucia.garcia@alumnos.iesmartinez.es
+        password:
+          $ref: '#/components/schemas/Password'
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Lucía García Pérez
+        consentimientoRgpd:
+          type: boolean
+          enum: [true]
+          description: Debe ser `true`; sin consentimiento no se crea la cuenta (RNF-06)
+          example: true
+
+    # ---------------------------------------------------------------
+    # ESTUDIANTES (tablas estudiantes, estudiante_habilidades,
+    # estudiante_idiomas)
+    # ---------------------------------------------------------------
+    CreateEstudianteDTO:
+      description: Registro de estudiante. El resto del perfil se completa después con `PUT /estudiantes/me`.
+      allOf:
+        - $ref: '#/components/schemas/CreateUsuarioBaseDTO'
+        - type: object
+          properties:
+            centroId:
+              type: integer
+              minimum: 1
+              nullable: true
+              description: Opcional en el registro; obligatorio antes de postularse
+              example: 1
+            cicloId:
+              type: integer
+              minimum: 1
+              nullable: true
+              example: 3
+    IdiomaDTO:
+      type: object
+      required: [idioma, nivel]
+      properties:
+        idioma:
+          type: string
+          maxLength: 50
+          example: Inglés
+        nivel:
+          $ref: '#/components/schemas/NivelIdioma'
+    UpdateEstudianteDTO:
+      type: object
+      required: [nombre, movilidadGeografica]
+      properties:
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Lucía García Pérez
+        centroId:
+          type: integer
+          minimum: 1
+          nullable: true
+          example: 1
+        cicloId:
+          type: integer
+          minimum: 1
+          nullable: true
+          example: 3
+        curso:
+          type: integer
+          minimum: 1
+          maximum: 2
+          nullable: true
+          example: 2
+        localidad:
+          type: string
+          maxLength: 100
+          nullable: true
+          example: Sevilla
+        disponibilidad:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: Mañanas de lunes a viernes
+        movilidadGeografica:
+          type: boolean
+          example: true
+        presentacion:
+          type: string
+          maxLength: 1000
+          nullable: true
+          example: Estudiante de 2º de DAW con interés en desarrollo frontend con React.
+        habilidadIds:
+          type: array
+          uniqueItems: true
+          maxItems: 30
+          items:
+            type: integer
+            minimum: 1
+          example: [1, 4, 7]
+        idiomas:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/IdiomaDTO'
+    CentroResumenDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          example: IES Martínez Montañés
+    CicloResumenDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 3
+        codigo:
+          type: string
+          example: DAW
+        nombre:
+          type: string
+          example: Desarrollo de Aplicaciones Web
+    EstudianteResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: Igual a `usuarios.id`
+          example: 7
+        email:
+          type: string
+          format: email
+          example: lucia.garcia@alumnos.iesmartinez.es
+        nombre:
+          type: string
+          example: Lucía García Pérez
+        centro:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/CentroResumenDTO'
+          nullable: true
+        ciclo:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/CicloResumenDTO'
+          nullable: true
+        curso:
+          type: integer
+          nullable: true
+          example: 2
+        localidad:
+          type: string
+          nullable: true
+          example: Sevilla
+        disponibilidad:
+          type: string
+          nullable: true
+          example: Mañanas de lunes a viernes
+        movilidadGeografica:
+          type: boolean
+          example: true
+        presentacion:
+          type: string
+          nullable: true
+          example: Estudiante de 2º de DAW con interés en desarrollo frontend con React.
+        habilidades:
+          type: array
+          items:
+            $ref: '#/components/schemas/HabilidadResponseDTO'
+        idiomas:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdiomaDTO'
+        tieneCv:
+          type: boolean
+          description: Indica si hay CV subido (la ruta interna del fichero no se expone)
+          example: true
+        perfilCompleto:
+          type: boolean
+          description: Centro y ciclo informados (vista v_estudiantes_perfil_completo)
+          example: true
+    CvUploadDTO:
+      type: object
+      required: [fichero]
+      properties:
+        fichero:
+          type: string
+          format: binary
+          description: PDF de máximo 5 MB (5242880 bytes)
+    CvResponseDTO:
+      type: object
+      properties:
+        tamanoBytes:
+          type: integer
+          maximum: 5242880
+          example: 248320
+        url:
+          type: string
+          example: /api/v1/estudiantes/me/cv
+    EstudianteSeguimientoDTO:
+      type: object
+      description: Fila del panel del tutor
+      properties:
+        estudiante:
+          $ref: '#/components/schemas/EstudianteResumenDTO'
+        ciclo:
+          $ref: '#/components/schemas/CicloResumenDTO'
+        totalCandidaturas:
+          type: integer
+          example: 4
+        candidaturasPorEstado:
+          type: object
+          additionalProperties:
+            type: integer
+          example:
+            ENVIADA: 2
+            ENTREVISTA: 1
+            RECHAZADA: 1
+        practicaAceptada:
+          type: boolean
+          example: false
+    EstudianteResumenDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 7
+        nombre:
+          type: string
+          example: Lucía García Pérez
+        email:
+          type: string
+          format: email
+          example: lucia.garcia@alumnos.iesmartinez.es
+
+    # ---------------------------------------------------------------
+    # FAVORITOS (tabla favoritos)
+    # ---------------------------------------------------------------
+    FavoritoResponseDTO:
+      type: object
+      properties:
+        oferta:
+          $ref: '#/components/schemas/OfertaResumenDTO'
+        fechaGuardado:
+          type: string
+          format: date-time
+          example: '2026-12-18T17:42:00Z'
+
+    # ---------------------------------------------------------------
+    # EMPRESAS (tabla empresas)
+    # ---------------------------------------------------------------
+    Cif:
+      type: string
+      minLength: 9
+      maxLength: 9
+      pattern: '^[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J]$'
+      example: B41234567
+    EmpresaPerfilDTO:
+      type: object
+      required: [razonSocial]
+      properties:
+        razonSocial:
+          type: string
+          maxLength: 200
+          example: Soluciones Web del Sur S.L.
+        sectorId:
+          type: integer
+          minimum: 1
+          nullable: true
+          example: 1
+        descripcion:
+          type: string
+          nullable: true
+          example: Consultora de desarrollo web y aplicaciones a medida.
+        localidad:
+          type: string
+          maxLength: 100
+          nullable: true
+          example: Sevilla
+        personaContacto:
+          type: string
+          maxLength: 150
+          nullable: true
+          example: Marta Ruiz
+        web:
+          type: string
+          format: uri
+          maxLength: 255
+          pattern: '^https?://'
+          nullable: true
+          example: https://www.solucioneswebdelsur.es
+    CreateEmpresaDTO:
+      allOf:
+        - $ref: '#/components/schemas/CreateUsuarioBaseDTO'
+        - $ref: '#/components/schemas/EmpresaPerfilDTO'
+        - type: object
+          required: [cif]
+          properties:
+            cif:
+              $ref: '#/components/schemas/Cif'
+      example:
+        email: rrhh@solucioneswebdelsur.es
+        password: Practicas2027
+        nombre: Marta Ruiz
+        consentimientoRgpd: true
+        razonSocial: Soluciones Web del Sur S.L.
+        cif: B41234567
+        sectorId: 1
+        descripcion: Consultora de desarrollo web y aplicaciones a medida.
+        localidad: Sevilla
+        personaContacto: Marta Ruiz
+        web: https://www.solucioneswebdelsur.es
+    UpdateEmpresaDTO:
+      allOf:
+        - $ref: '#/components/schemas/EmpresaPerfilDTO'
+        - type: object
+          description: PUT del perfil. El CIF y el email no se modifican desde aquí.
+    EmpresaResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 12
+        email:
+          type: string
+          format: email
+          description: Solo visible para la propia empresa y el ADMINISTRADOR
+          example: rrhh@solucioneswebdelsur.es
+        razonSocial:
+          type: string
+          example: Soluciones Web del Sur S.L.
+        cif:
+          $ref: '#/components/schemas/Cif'
+        sector:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/SectorResponseDTO'
+          nullable: true
+        descripcion:
+          type: string
+          nullable: true
+          example: Consultora de desarrollo web y aplicaciones a medida.
+        localidad:
+          type: string
+          nullable: true
+          example: Sevilla
+        personaContacto:
+          type: string
+          nullable: true
+          example: Marta Ruiz
+        web:
+          type: string
+          nullable: true
+          example: https://www.solucioneswebdelsur.es
+        estadoValidacion:
+          $ref: '#/components/schemas/EstadoValidacionEmpresa'
+        motivoRechazo:
+          type: string
+          nullable: true
+          example: null
+    EmpresaResumenDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 12
+        razonSocial:
+          type: string
+          example: Soluciones Web del Sur S.L.
+        localidad:
+          type: string
+          nullable: true
+          example: Sevilla
+    ValidacionEmpresaDTO:
+      type: object
+      required: [estado]
+      description: Si `estado` es `RECHAZADA`, `motivoRechazo` es obligatorio (CHECK chk_motivo_obligatorio).
+      properties:
+        estado:
+          type: string
+          enum: [APROBADA, RECHAZADA]
+          example: RECHAZADA
+        motivoRechazo:
+          type: string
+          maxLength: 500
+          nullable: true
+          example: El CIF indicado no corresponde a la razón social.
+
+    # ---------------------------------------------------------------
+    # OFERTAS (tablas ofertas, oferta_ciclos)
+    # ---------------------------------------------------------------
+    OfertaInputDTO:
+      type: object
+      description: Campos comunes de alta y modificación. Regla `fechaLimite <= fechaInicio`.
+      required: [titulo, descripcion, modalidad, localidad, duracionHoras, numeroPlazas, fechaInicio, fechaLimite, remunerada, cicloIds]
+      properties:
+        titulo:
+          type: string
+          minLength: 5
+          maxLength: 200
+          example: Prácticas de desarrollo web frontend (React)
+        descripcion:
+          type: string
+          minLength: 20
+          maxLength: 5000
+          example: Participarás en el desarrollo de la web de clientes con React y Spring Boot dentro de un equipo ágil.
+        modalidad:
+          $ref: '#/components/schemas/ModalidadOferta'
+        localidad:
+          type: string
+          maxLength: 100
+          example: Sevilla
+        horario:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: Lunes a viernes de 8:00 a 15:00
+        duracionHoras:
+          type: integer
+          minimum: 1
+          example: 370
+        numeroPlazas:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 2
+        fechaInicio:
+          type: string
+          format: date
+          example: '2027-03-15'
+        fechaLimite:
+          type: string
+          format: date
+          description: Último día para postularse
+          example: '2027-02-28'
+        remunerada:
+          type: boolean
+          example: false
+        cicloIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+          description: Ciclos formativos admitidos
+          example: [3, 4]
+    CreateOfertaDTO:
+      allOf:
+        - $ref: '#/components/schemas/OfertaInputDTO'
+        - type: object
+          description: Alta (POST). La empresa se toma del token, nunca del cuerpo.
+    UpdateOfertaDTO:
+      allOf:
+        - $ref: '#/components/schemas/OfertaInputDTO'
+        - type: object
+          description: Modificación completa (PUT). El estado se cambia con PATCH.
+    UpdateEstadoOfertaDTO:
+      type: object
+      required: [estado]
+      properties:
+        estado:
+          $ref: '#/components/schemas/EstadoOferta'
+    OfertaResumenDTO:
+      type: object
+      description: Versión reducida para listados y tarjetas
+      properties:
+        id:
+          type: integer
+          example: 42
+        titulo:
+          type: string
+          example: Prácticas de desarrollo web frontend (React)
+        empresa:
+          $ref: '#/components/schemas/EmpresaResumenDTO'
+        localidad:
+          type: string
+          example: Sevilla
+        modalidad:
+          $ref: '#/components/schemas/ModalidadOferta'
+        plazasDisponibles:
+          type: integer
+          example: 2
+        fechaInicio:
+          type: string
+          format: date
+          example: '2027-03-15'
+        fechaLimite:
+          type: string
+          format: date
+          example: '2027-02-28'
+        remunerada:
+          type: boolean
+          example: false
+        estado:
+          $ref: '#/components/schemas/EstadoOferta'
+    OfertaResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 42
+        titulo:
+          type: string
+          example: Prácticas de desarrollo web frontend (React)
+        descripcion:
+          type: string
+          example: Participarás en el desarrollo de la web de clientes con React y Spring Boot dentro de un equipo ágil.
+        empresa:
+          $ref: '#/components/schemas/EmpresaResumenDTO'
+        modalidad:
+          $ref: '#/components/schemas/ModalidadOferta'
+        localidad:
+          type: string
+          example: Sevilla
+        horario:
+          type: string
+          nullable: true
+          example: Lunes a viernes de 8:00 a 15:00
+        duracionHoras:
+          type: integer
+          example: 370
+        numeroPlazas:
+          type: integer
+          example: 2
+        plazasDisponibles:
+          type: integer
+          example: 2
+        fechaInicio:
+          type: string
+          format: date
+          example: '2027-03-15'
+        fechaLimite:
+          type: string
+          format: date
+          example: '2027-02-28'
+        remunerada:
+          type: boolean
+          example: false
+        estado:
+          $ref: '#/components/schemas/EstadoOferta'
+        ciclos:
+          type: array
+          items:
+            $ref: '#/components/schemas/CicloResumenDTO'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-15T08:00:00Z'
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-15T08:00:00Z'
+
+    # ---------------------------------------------------------------
+    # CANDIDATURAS (tablas candidaturas, historial_candidatura)
+    # ---------------------------------------------------------------
+    CreateCandidaturaDTO:
+      type: object
+      properties:
+        mensaje:
+          type: string
+          maxLength: 1000
+          nullable: true
+          example: Me interesa mucho la oferta porque he trabajado con React en el proyecto de clase.
+    UpdateEstadoCandidaturaDTO:
+      type: object
+      required: [estado]
+      properties:
+        estado:
+          type: string
+          enum: [EN_REVISION, ENTREVISTA, ACEPTADA, RECHAZADA]
+          example: ENTREVISTA
+        comentario:
+          type: string
+          maxLength: 500
+          nullable: true
+          example: Entrevista el 10/02/2027 a las 10:00 en nuestras oficinas.
+    CandidaturaResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 105
+        oferta:
+          $ref: '#/components/schemas/OfertaResumenDTO'
+        estudiante:
+          $ref: '#/components/schemas/EstudianteResumenDTO'
+        mensaje:
+          type: string
+          nullable: true
+          example: Me interesa mucho la oferta porque he trabajado con React en el proyecto de clase.
+        estado:
+          $ref: '#/components/schemas/EstadoCandidatura'
+        fechaEnvio:
+          type: string
+          format: date-time
+          example: '2026-12-19T11:05:00Z'
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-20T09:00:00Z'
+    HistorialCandidaturaResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 311
+        estadoAnterior:
+          type: string
+          enum: [ENVIADA, EN_REVISION, ENTREVISTA, ACEPTADA, RECHAZADA]
+          nullable: true
+          description: null en el registro inicial de la candidatura
+          example: ENVIADA
+        estadoNuevo:
+          $ref: '#/components/schemas/EstadoCandidatura'
+        comentario:
+          type: string
+          nullable: true
+          example: Perfil revisado, pasamos a entrevista.
+        cambiadoPor:
+          type: string
+          nullable: true
+          description: Nombre de quien hizo el cambio (null si fue el sistema)
+          example: Marta Ruiz
+        fechaCambio:
+          type: string
+          format: date-time
+          example: '2026-12-20T09:00:00Z'
+
+    # ---------------------------------------------------------------
+    # TUTORES (tabla tutores)
+    # ---------------------------------------------------------------
+    CreateTutorDTO:
+      type: object
+      required: [email, nombre, centroId]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: antonio.lopez@iesmartinez.es
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Antonio López Sánchez
+        centroId:
+          type: integer
+          minimum: 1
+          example: 1
+        departamento:
+          type: string
+          maxLength: 100
+          nullable: true
+          example: Informática y Comunicaciones
+    TutorResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 3
+        email:
+          type: string
+          format: email
+          example: antonio.lopez@iesmartinez.es
+        nombre:
+          type: string
+          example: Antonio López Sánchez
+        centro:
+          $ref: '#/components/schemas/CentroResumenDTO'
+        departamento:
+          type: string
+          nullable: true
+          example: Informática y Comunicaciones
+
+    # ---------------------------------------------------------------
+    # CATÁLOGOS (tablas centros, ciclos_formativos, sectores, habilidades)
+    # ---------------------------------------------------------------
+    CentroInputDTO:
+      type: object
+      required: [codigo, nombre, localidad]
+      properties:
+        codigo:
+          type: string
+          maxLength: 20
+          example: '41009021'
+        nombre:
+          type: string
+          maxLength: 200
+          example: IES Martínez Montañés
+        localidad:
+          type: string
+          maxLength: 100
+          example: Sevilla
+    CentroResponseDTO:
+      allOf:
+        - type: object
+          properties:
+            id:
+              type: integer
+              example: 1
+        - $ref: '#/components/schemas/CentroInputDTO'
+    CicloInputDTO:
+      type: object
+      required: [codigo, nombre, grado]
+      properties:
+        codigo:
+          type: string
+          maxLength: 20
+          example: DAW
+        nombre:
+          type: string
+          maxLength: 200
+          example: Desarrollo de Aplicaciones Web
+        grado:
+          $ref: '#/components/schemas/GradoFormativo'
+    CicloResponseDTO:
+      allOf:
+        - type: object
+          properties:
+            id:
+              type: integer
+              example: 3
+        - $ref: '#/components/schemas/CicloInputDTO'
+    NombreCatalogoInputDTO:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Tecnologías de la información
+    SectorResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          example: Tecnologías de la información
+    HabilidadResponseDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 4
+        nombre:
+          type: string
+          example: React
+
+    # ---------------------------------------------------------------
+    # PAGINACIÓN (mismo formato que PageResponseDTO de la PoC)
+    # ---------------------------------------------------------------
+    PageMetadata:
+      type: object
+      properties:
+        page:
+          type: integer
+          description: Página actual (desde 0)
+          example: 0
+        size:
+          type: integer
+          example: 10
+        totalElements:
+          type: integer
+          format: int64
+          example: 37
+        totalPages:
+          type: integer
+          example: 4
+    OfertaPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/OfertaResumenDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    CandidaturaPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/CandidaturaResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    FavoritoPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/FavoritoResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    EmpresaPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/EmpresaResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    TutorPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/TutorResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    EstudianteSeguimientoPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/EstudianteSeguimientoDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    CentroPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/CentroResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    CicloPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/CicloResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+    UsuarioPageDTO:
+      allOf:
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/UsuarioResponseDTO'
+        - $ref: '#/components/schemas/PageMetadata'
+
+    # ---------------------------------------------------------------
+    # ERRORES (formato único para todos los 4xx y 5xx)
+    # ---------------------------------------------------------------
+    ErrorResponse:
+      type: object
+      required: [timestamp, status, error, code, message, path]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          example: '2026-12-20T10:15:30Z'
+        status:
+          type: integer
+          description: Código HTTP repetido en el cuerpo
+          example: 409
+        error:
+          type: string
+          description: Frase estándar del código HTTP
+          example: Conflict
+        code:
+          type: string
+          description: Código de negocio estable para que el Frontend muestre el mensaje adecuado
+          enum:
+            - VALIDATION_ERROR
+            - TOKEN_INVALIDO
+            - AUTH_INVALID_CREDENTIALS
+            - AUTH_TOKEN_INVALID
+            - AUTH_ACCOUNT_LOCKED
+            - EMAIL_NO_VERIFICADO
+            - ACCESS_DENIED_ROLE
+            - ACCESS_DENIED_OWNER
+            - EMPRESA_NO_VALIDADA
+            - RESOURCE_NOT_FOUND
+            - EMAIL_YA_REGISTRADO
+            - CIF_YA_REGISTRADO
+            - CODIGO_DUPLICADO
+            - EMPRESA_YA_VALIDADA
+            - OFERTA_NO_DISPONIBLE
+            - OFERTA_CERRADA
+            - OFERTA_CON_CANDIDATURAS
+            - PLAZAS_INSUFICIENTES
+            - CANDIDATURA_DUPLICADA
+            - TRANSICION_NO_PERMITIDA
+            - CANDIDATURA_NO_RETIRABLE
+            - INTEGRITY_CONSTRAINT_VIOLATION
+            - ULTIMO_ADMINISTRADOR
+            - PERFIL_INCOMPLETO
+            - CICLO_NO_ADMITIDO
+            - CV_DEMASIADO_GRANDE
+            - CV_FORMATO_NO_VALIDO
+            - DATABASE_UNAVAILABLE
+            - INTERNAL_ERROR
+          example: CANDIDATURA_DUPLICADA
+        message:
+          type: string
+          description: Mensaje legible en español, sin trazas internas
+          example: Ya existe una candidatura de este estudiante para la oferta 42
+        path:
+          type: string
+          example: /api/v1/ofertas/42/candidaturas
+        details:
+          type: array
+          nullable: true
+          description: Errores campo a campo (solo en 400 VALIDATION_ERROR)
+          items:
+            $ref: '#/components/schemas/FieldErrorDTO'
+    FieldErrorDTO:
+      type: object
+      properties:
+        field:
+          type: string
+          example: fechaLimite
+        issue:
+          type: string
+          example: no puede ser posterior a fechaInicio
